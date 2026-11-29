@@ -105,6 +105,12 @@ C:\venvs\carlyn\Scripts\pip install -r requirements-dev.txt
 | `BLUR_STREAM` | Interruptor general del pixelado de rostros en el video en vivo. Con `true`, cada cámara decide con su opción «Pixelar rostros» de la plataforma; `false` lo desactiva en todas (las evidencias siguen la opción de cada cámara) | `true` |
 | `VIEW_ONLY_CAMERAS` | Nombres o ids de cámaras separados por coma que solo muestran el video en vivo: sin análisis, reglas, alertas ni métricas, y sin usar la GPU. Si la cámara tiene «Pixelar rostros», no muestra video (sin análisis no se sabe dónde están las caras) | vacío |
 | `STREAM_FPS` | Fotogramas por segundo del video en vivo. Es independiente del análisis, que va a los «FPS objetivo» de cada cámara; el límite real lo pone la cámara | `30` |
+| `DATASET_CAPTURE` | Nombres o ids de cámaras separados por coma (`*` = todas las analizadas) cuyos cuadros se guardan como dataset para Roboflow. Ver «Captura de dataset» | vacío (apagado) |
+| `DATASET_DIR` | Carpeta donde se crea `captura_nodo_<cámara>/` | `../ml/datasets` |
+| `DATASET_INTERVAL_SEC`, `DATASET_HARD_INTERVAL_SEC` | Segundos mínimos entre cuadros guardados de una cámara: normales y casos difíciles | `120`, `30` |
+| `DATASET_HARD_CONF` | Confianza de EPP por debajo de la cual un cuadro cuenta como caso difícil | `0.5` |
+| `DATASET_MIN_CHANGE_PCT` | % de píxeles que deben cambiar respecto del último cuadro guardado (descarta escenas quietas) | `0.1` |
+| `DATASET_MAX_MB` | Tamaño máximo de la carpeta de cada cámara; al llegar, la captura se detiene con un aviso en el log | `5000` |
 | `REMOTE_LOG_LEVEL` | Nivel mínimo de los logs que se envían a la API para la página **Logs del sistema** (`DEBUG`, `INFO`, `WARNING`, `ERROR`); `OFF` lo desactiva | `INFO` |
 
 ## Ejecución
@@ -147,6 +153,29 @@ La «Cámara USB» y la «Ventana» siempre son del **equipo donde corre este se
 ```powershell
 $env:SOURCE_OVERRIDES = '{"Soldadura - Nave 1": "C:/ruta/video.mp4"}'
 ```
+
+## Captura de dataset para Roboflow
+
+Con `DATASET_CAPTURE` el servicio guarda, mientras trabaja, cuadros de las cámaras para etiquetarlos y reentrenar el modelo de EPP. No usa la GPU: aprovecha las detecciones que ya hizo. La compresión y la escritura en disco van en un hilo aparte; si el disco se atrasa, se pierde el cuadro, no el análisis.
+
+```powershell
+$env:DATASET_CAPTURE = "Camara 1"      # o "*" para todas las cámaras analizadas
+C:\venvs\carlyn\Scripts\python -m carlyn_inference
+```
+
+Qué guarda de cada cámara:
+
+- **Solo cuadros con personas**, y solo si la escena cambió respecto del último guardado.
+- **Como máximo uno cada 2 minutos**, o uno cada 30 s en los **casos difíciles**: un EPP con confianza menor a 0,5, una persona evaluada sin ningún EPP, o una persona que aparece o desaparece. Son los cuadros que más enseñan al modelo una vez corregidos.
+- **El cuadro original a resolución completa** de la fuente configurada (use el *main stream*): sin la corrección de CLAHE ni el pixelado de rostros, porque para etiquetar hay que ver el EPP.
+
+La carpeta `ml/datasets/captura_nodo_<cámara>/` queda lista para subirla a Roboflow:
+
+- `images/`: `nodo_camara1_20261128-101530_00012.jpg` (cámara, día y hora real, para separar train/valid/test por día);
+- `labels/`: las detecciones del modelo como etiquetas YOLO sugeridas, con las 8 clases unificadas. **Hay que revisarlas todas**;
+- `data.yaml`.
+
+La numeración continúa entre reinicios. La fusión de datasets ignora las carpetas `captura_*`, así que nada entra al entrenamiento sin revisar. Las imágenes muestran a los trabajadores sin pixelar: la carpeta queda solo en el PC de la empresa, y conviene vaciarla después de subirla. La subida a Roboflow es manual (sección 2 de `ml/training/README.md`).
 
 ## TensorRT (HU-35)
 

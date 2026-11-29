@@ -5,6 +5,7 @@ import time
 
 from .api_client import Outbox, event_payload, iso
 from .config import CameraConfig, InferenceConfig, NodeConfig
+from .dataset_capture import DatasetCapture, create_capture
 from .detection import Detector, blur_faces, create_detector
 from .drawing import draw_event, encode_jpeg
 from .gpu import GPU
@@ -33,6 +34,7 @@ class CameraWorker(threading.Thread):
         self._running = True
         self.reader = None
         self.detector: Detector | None = None
+        self.dataset: DatasetCapture | None = None
         self.fps = 0.0
         self.latency_ms: int | None = None
         self.last_frame_at: float | None = None
@@ -87,6 +89,8 @@ class CameraWorker(threading.Thread):
     def stop(self) -> None:
         self._running = False
         self.stream.close()
+        if self.dataset is not None:
+            self.dataset.close()
         if self.reader is not None:
             self.reader.close()
 
@@ -96,6 +100,7 @@ class CameraWorker(threading.Thread):
                 self.detector = create_detector(self.settings, self.node.person_class, self.node.epp_classes, with_objects=True,
                                                 inference=self.inference, fps=self.camera.target_fps)
                 self.detector.set_epp_min_confidence(self.node.epp_min_confidence)
+                self.dataset = create_capture(self.camera.id, self.camera.name, self.settings)
             self.reader = open_source(self.source, self.camera.name, self.settings.decode_hw)
         except Exception as ex:  # noqa: BLE001 - reported through the heartbeat
             self.error = f"No se pudo iniciar: {ex}"
@@ -142,6 +147,9 @@ class CameraWorker(threading.Thread):
         with GPU.turn(self.camera.id, self.camera.target_fps):
             detections = self.detector.detect(frame, detect_objects)
         events = engine.update(now, detections.persons, detections.objects)
+        if self.dataset is not None:
+            # The original frame: labels need the real image, not the corrected or pixelated one.
+            self.dataset.offer(frame, ts, detections.persons, detections.epp_boxes)
 
         if events:
             keypoints = []

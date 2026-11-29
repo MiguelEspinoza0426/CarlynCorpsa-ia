@@ -57,6 +57,14 @@ class Settings:
     inference_overrides: dict[str, dict] = field(default_factory=dict)
     # Camera ids or names shown as plain live video: no detection, rules, alerts or metrics (no GPU).
     view_only_cameras: frozenset[str] = frozenset()
+    # Camera names or ids ("*" = all analyzed cameras) whose frames are saved as a dataset for Roboflow; empty = off.
+    dataset_capture: frozenset[str] = frozenset()
+    dataset_dir: str = str(REPO / "ml/datasets")
+    dataset_interval_sec: float = 120.0
+    dataset_hard_interval_sec: float = 30.0
+    dataset_hard_conf: float = 0.5
+    dataset_min_change_pct: float = 0.1
+    dataset_max_mb: int = 5000
     # Lowest level sent to the API for the administrators' log page; OFF disables it.
     remote_log_level: str = "INFO"
 
@@ -112,5 +120,12 @@ class Settings:
             source_overrides=json.loads(env("SOURCE_OVERRIDES", "{}")),
             inference_overrides=json.loads(env("INFERENCE_OVERRIDES", "{}")),
             view_only_cameras=frozenset(n.strip() for n in env("VIEW_ONLY_CAMERAS", "").split(",") if n.strip()),
+            dataset_capture=frozenset(n.strip() for n in env("DATASET_CAPTURE", "").split(",") if n.strip()),
+            dataset_dir=env("DATASET_DIR", defaults.dataset_dir),
+            dataset_interval_sec=float(env("DATASET_INTERVAL_SEC", defaults.dataset_interval_sec)),
+            dataset_hard_interval_sec=float(env("DATASET_HARD_INTERVAL_SEC", defaults.dataset_hard_interval_sec)),
+            dataset_hard_conf=float(env("DATASET_HARD_CONF", defaults.dataset_hard_conf)),
+            dataset_min_change_pct=float(env("DATASET_MIN_CHANGE_PCT", defaults.dataset_min_change_pct)),
+            dataset_max_mb=int(env("DATASET_MAX_MB", defaults.dataset_max_mb)),
             remote_log_level=env("REMOTE_LOG_LEVEL", defaults.remote_log_level).strip().upper(),
         )

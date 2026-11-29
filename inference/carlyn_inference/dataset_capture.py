@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,10 @@ PERSON = CLASSES.index("persona")
 THUMBNAIL = (160, 90)       # enough to see a distant person move
 PIXEL_CHANGE = 25           # gray levels for a pixel to count as changed (not compression noise)
 JPEG_QUALITY = 95
+FOLDER = re.compile(r"^captura_nodo_[a-z0-9]+$")
+DAY = re.compile(r"^\d{8}$")
+NAME_DAY = re.compile(r"_(\d{8})-\d{6}_\d{5}$")     # nodo_camara1_20261128-101530_00012
+INDEX = re.compile(r"_(\d{5})$")
 
 
 @dataclass(frozen=True)
@@ -120,9 +125,15 @@ class DatasetCapture:
         if not data.exists():
             data.write_text(yaml.safe_dump({"path": ".", "train": "images", "val": "images", "nc": len(CLASSES),
                                             "names": CLASSES}, allow_unicode=True), encoding="utf-8")
-        images = list((self.folder / "images").glob("*.jpg"))
-        self._index = len(images)   # continue the numbering: earlier captures are never overwritten
-        self._bytes = sum(f.stat().st_size for f in self.folder.rglob("*") if f.is_file())
+        # Continue the numbering, also after downloaded days were deleted: earlier captures are never overwritten.
+        indexes = [int(m.group(1)) for f in (self.folder / "images").glob("*.jpg") if (m := INDEX.search(f.stem))]
+        self._index = max(indexes, default=-1) + 1
+        self.recount()
+
+    def recount(self) -> None:
+        """Size of the folder from disk (after a day was deleted the capture resumes if it was full)."""
+        self._bytes = folder_bytes(self.folder)
+        self.full = self._bytes >= self.settings.max_mb * 1024 * 1024
 
     def offer(self, frame: np.ndarray, ts: float, persons: list[PersonObs], epp_boxes: list[tuple[str, tuple, float]]) -> bool:
         """Queues the frame if it is worth labeling; True when queued."""
@@ -193,3 +204,72 @@ def wait_written(capture: DatasetCapture, timeout: float = 5.0) -> None:
     end = time.time() + timeout
     while capture._queue.unfinished_tasks and time.time() < end:
         time.sleep(0.01)
+
+
+# ---- Download from the platform: the captured days of each camera ----
+
+def folder_bytes(folder: Path) -> int:
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+
+
+def _day_of(path: Path) -> str | None:
+    match = NAME_DAY.search(path.stem)
+    return match.group(1) if match else None
+
+
+def list_days(root: Path) -> list[dict]:
+    """Captured days of every camera folder, newest first: folder, camera, day (YYYYMMDD), frames and bytes."""
+    days = []
+    for folder in sorted(p for p in Path(root).glob("captura_nodo_*") if p.is_dir() and FOLDER.match(p.name)):
+        per_day: dict[str, list[int]] = {}
+        for image in (folder / "images").glob("*.jpg"):
+            day = _day_of(image)
+            if day:
+                label = folder / "labels" / f"{image.stem}.txt"
+                size = image.stat().st_size + (label.stat().st_size if label.exists() else 0)
+                totals = per_day.setdefault(day, [0, 0])
+                totals[0] += 1
+                totals[1] += size
+        for day, (frames, size) in per_day.items():
+            days.append({"folder": folder.name, "camera": folder.name.removeprefix("captura_nodo_"), "day": day,
+                         "frames": frames, "bytes": size})
+    return sorted(days, key=lambda d: (d["day"], d["folder"]), reverse=True)
+
+
+def day_folder(root: Path, folder: str, day: str) -> Path | None:
+    """The camera folder when `folder` and `day` are valid names (never a path chosen by the caller)."""
+    if not FOLDER.match(folder) or not DAY.match(day):
+        return None
+    path = Path(root) / folder
+    return path if path.is_dir() else None
+
+
+def day_images(folder: Path, day: str) -> list[Path]:
+    return sorted(f for f in (folder / "images").glob("*.jpg") if _day_of(f) == day)
+
+
+def write_day_zip(folder: Path, day: str, target) -> int:
+    """ZIP ready for Roboflow (images/, labels/, data.yaml) of one day; returns the number of frames.
+
+    The JPEGs are stored without compression: they are already compressed.
+    """
+    images = day_images(folder, day)
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as archive:
+        data = folder / "data.yaml"
+        if data.exists():
+            archive.write(data, "data.yaml")
+        for image in images:
+            archive.write(image, f"images/{image.name}")
+            label = folder / "labels" / f"{image.stem}.txt"
+            if label.exists():
+                archive.write(label, f"labels/{label.name}")
+    return len(images)
+
+
+def delete_day(folder: Path, day: str) -> int:
+    """Deletes the frames and labels of one day (after downloading them); returns how many frames."""
+    images = day_images(folder, day)
+    for image in images:
+        image.unlink(missing_ok=True)
+        (folder / "labels" / f"{image.stem}.txt").unlink(missing_ok=True)
+    return len(images)

@@ -19,7 +19,7 @@
 |---|---|---|
 | GET | `/api/ingest/config` | `200` + header `ETag`; `304` si `If-None-Match` coincide |
 | POST | `/api/ingest/events` | `200` `{ accepted, duplicates, rejected[{clientEventId, reason}] }` |
-| PUT | `/api/ingest/events/{clientEventId}/evidence` | `204`; multipart con `snapshot` (JPEG/PNG ≤ 2 MB) y/o `clip` (MP4 ≤ 20 MB) |
+| PUT | `/api/ingest/events/{clientEventId}/evidence` | `204`; multipart con `snapshot` (JPEG/PNG ≤ 2 MB), `clip` (MP4 ≤ 20 MB) y/o `training` (JPEG/PNG ≤ 8 MB: el mismo cuadro sin el recuadro del evento y a resolución completa; la plataforma no lo muestra, solo lo usa la exportación de reentrenamiento en lugar del snapshot). Una API anterior ignora `training` |
 | POST | `/api/ingest/metrics/occupancy` | `200` `{ accepted, rejected[] }` |
 | POST | `/api/ingest/metrics/dwell` | `200` `{ accepted, rejected[] }` |
 | POST | `/api/ingest/metrics/inactivity` | `200` `{ accepted, rejected[] }` |

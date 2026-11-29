@@ -131,6 +131,26 @@ def test_outbox_sends_events_then_evidence_and_metrics():
     assert outbox.pending() == 0
 
 
+def test_outbox_uploads_the_training_frame_with_the_snapshot():
+    fake = FakeApi()
+    outbox = Outbox(fake.client())
+    payload = event_payload("cam-1", EventOut("EppMissing", "z-1", "r-1", 1.0, 2.0, 0.8, 1, 3, None, {}), "v3")
+    outbox.add_event(payload, b"\xff\xd8box", b"\xff\xd8clean")
+    outbox.flush()
+    method, path, body = fake.calls[1]
+    assert method == "PUT" and path.endswith("/evidence")
+    assert b'name="snapshot"' in body and b"\xff\xd8box" in body
+    assert b'name="training"' in body and b"\xff\xd8clean" in body
+
+
+def test_outbox_without_training_frame_sends_only_the_snapshot():
+    fake = FakeApi()
+    outbox = Outbox(fake.client())
+    outbox.add_event(event_payload("cam-1", EventOut("EppMissing", "z-1", "r-1", 1.0, 2.0, 0.8, 1, 3, None, {}), "v3"), b"\xff\xd8box")
+    outbox.flush()
+    assert b'name="training"' not in fake.calls[1][2]
+
+
 def test_outbox_drops_data_of_removed_cameras_and_zones():
     api = FakeApi()
     outbox = Outbox(api.client())

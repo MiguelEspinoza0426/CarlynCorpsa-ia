@@ -13,6 +13,10 @@ Clases unificadas: `careta_soldar`, `guantes`, `calzado`, `mandil`, `traje`, `pr
 
 ## 1. Capturar cuadros
 
+**Desde el servicio en producción (recomendado):** con `DATASET_CAPTURE=Camara 1` el nodo de IA guarda cuadros mientras trabaja, priorizando los casos en que el modelo duda, en `ml/datasets/captura_nodo_camara1/`. Ver «Captura de dataset para Roboflow» en [inference/README.md](../../inference/README.md). Esa carpeta se sube a Roboflow igual que las de este script.
+
+**Con el script, para una grabación o un rato del DVR:**
+
 Use el **stream principal** del DVR (resolución completa), no videos reenviados por WhatsApp. A 960×480 las personas del fondo miden menos de 150 px y su EPP no se distingue ni etiquetando a mano.
 
 ```bash

@@ -178,6 +178,8 @@ La carpeta `ml/datasets/captura_nodo_<cámara>/` queda lista para subirla a Robo
 
 La numeración continúa entre reinicios. La fusión de datasets ignora las carpetas `captura_*`, así que nada entra al entrenamiento sin revisar. Las imágenes muestran a los trabajadores sin pixelar: la carpeta queda solo en el PC de la empresa, y conviene vaciarla después de subirla. La subida a Roboflow es manual (sección 2 de `ml/training/README.md`).
 
+**Descarga desde la plataforma:** en **Historial y reportes → Dataset de las cámaras** (supervisores y administradores) aparece cada día capturado por cámara, con su número de cuadros y tamaño. Cada día se descarga como ZIP listo para Roboflow y, después, se puede borrar del PC de la empresa desde el mismo diálogo. Si la carpeta había llegado a `DATASET_MAX_MB`, la captura se reanuda. La API pide el ZIP a este servicio (`/dataset/...`, con `X-Internal-Key`), así que el PC tiene que estar encendido y con el servicio corriendo. Cada descarga y cada borrado quedan en la auditoría.
+
 ## TensorRT (HU-35)
 
 En la PC de inferencia, con las mismas variables de entorno que el servicio:

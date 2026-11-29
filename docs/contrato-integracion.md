@@ -167,6 +167,9 @@ Los eventos de una regla con `requiresValidation` (por defecto, EPP faltante; si
 | GET | `/sources/windows` | Ventanas visibles del equipo de inferencia que pueden usarse como fuente: `[{ "title", "width", "height" }]` |
 | GET | `/sources/window-preview.jpg?title=…` | Imagen actual de una ventana a tamaño real, para elegir la región. `404` si no está visible. No se almacena |
 | POST | `/config/reload` | Recarga inmediata de la configuración |
+| GET | `/dataset/days` | Días capturados para reentrenar (`DATASET_CAPTURE`): `{ "capturing": ["Camara 1"], "days": [{ "folder": "captura_nodo_camara1", "camera": "camara1", "cameraId", "cameraName", "day": "20261128", "frames", "bytes" }] }`, del más reciente al más antiguo. `cameraId` es `null` si esa carpeta no pertenece a una cámara que esté capturando |
+| GET | `/dataset/{folder}/{day}.zip` | ZIP de un día (`images/`, `labels/`, `data.yaml`). `folder` solo puede ser `captura_nodo_<a-z0-9>` y `day` `YYYYMMDD`; si no, o si no hay cuadros, `404` |
+| DELETE | `/dataset/{folder}/{day}` | Borra los cuadros y etiquetas de ese día: `{ "deleted": n }`. Si la captura estaba llena, se reanuda |
 
 Todos exigen `X-Internal-Key`.
 

@@ -57,6 +57,8 @@ class Settings:
     inference_overrides: dict[str, dict] = field(default_factory=dict)
     # Camera ids or names shown as plain live video: no detection, rules, alerts or metrics (no GPU).
     view_only_cameras: frozenset[str] = frozenset()
+    # Each alert also uploads its frame without the event box, at full resolution, for the retraining export of the platform.
+    evidence_training_frame: bool = True
     # Camera names or ids ("*" = all analyzed cameras) whose frames are saved as a dataset for Roboflow; empty = off.
     dataset_capture: frozenset[str] = frozenset()
     dataset_dir: str = str(REPO / "ml/datasets")
@@ -120,6 +122,7 @@ class Settings:
             source_overrides=json.loads(env("SOURCE_OVERRIDES", "{}")),
             inference_overrides=json.loads(env("INFERENCE_OVERRIDES", "{}")),
             view_only_cameras=frozenset(n.strip() for n in env("VIEW_ONLY_CAMERAS", "").split(",") if n.strip()),
+            evidence_training_frame=_bool("EVIDENCE_TRAINING_FRAME", defaults.evidence_training_frame),
             dataset_capture=frozenset(n.strip() for n in env("DATASET_CAPTURE", "").split(",") if n.strip()),
             dataset_dir=env("DATASET_DIR", defaults.dataset_dir),
             dataset_interval_sec=float(env("DATASET_INTERVAL_SEC", defaults.dataset_interval_sec)),

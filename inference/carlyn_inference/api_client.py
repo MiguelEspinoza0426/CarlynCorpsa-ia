@@ -42,9 +42,13 @@ class ApiClient:
         response.raise_for_status()
         return response.json()
 
-    def put_evidence(self, client_event_id: str, snapshot_jpeg: bytes) -> None:
-        response = self.http.put(f"/api/ingest/events/{client_event_id}/evidence",
-                                 files={"snapshot": ("snapshot.jpg", snapshot_jpeg, "image/jpeg")})
+    def put_evidence(self, client_event_id: str, snapshot_jpeg: bytes, training_jpeg: bytes | None = None) -> None:
+        """`training`: the same frame without the event box, at full resolution, for the retraining export.
+        An API that does not know the field ignores it."""
+        files = {"snapshot": ("snapshot.jpg", snapshot_jpeg, "image/jpeg")}
+        if training_jpeg is not None:
+            files["training"] = ("training.jpg", training_jpeg, "image/jpeg")
+        response = self.http.put(f"/api/ingest/events/{client_event_id}/evidence", files=files)
         if response.status_code != 404:   # the event may have been rejected: nothing to attach to
             response.raise_for_status()
 
@@ -69,6 +73,7 @@ class ApiClient:
 class _PendingEvent:
     payload: dict
     snapshot: bytes | None
+    training: bytes | None = None
     sent: bool = False
 
 
@@ -132,11 +137,11 @@ class Outbox:
         zones = self._active.get(item["cameraId"])
         return zones is not None and (item.get("zoneId") is None or item["zoneId"] in zones)
 
-    def add_event(self, payload: dict, snapshot: bytes | None) -> None:
+    def add_event(self, payload: dict, snapshot: bytes | None, training: bytes | None = None) -> None:
         with self._lock:
             if not self._is_active(payload):
                 return
-            self._events.append(_PendingEvent(payload, snapshot))
+            self._events.append(_PendingEvent(payload, snapshot, training))
             while len(self._events) > MAX_QUEUE:
                 log.warning("Outbox full, dropping event %s", self._events.popleft().payload["clientEventId"])
 
@@ -196,8 +201,8 @@ class Outbox:
             rejected = {r["clientEventId"] for r in result.get("rejected", [])} if unsent else set()
             for e in batch:
                 if e.snapshot is not None and e.payload["clientEventId"] not in rejected:
-                    self.api.put_evidence(e.payload["clientEventId"], e.snapshot)
-                    e.snapshot = None
+                    self.api.put_evidence(e.payload["clientEventId"], e.snapshot, e.training)
+                    e.snapshot = e.training = None
             with self._lock:
                 for _ in batch:
                     self._events.popleft()

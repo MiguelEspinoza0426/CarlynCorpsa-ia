@@ -22,3 +22,17 @@ def test_evidence_keeps_faces_when_pixelation_is_off():
     out = evidence_image(frame, EVENT, [PERSON], [], blur=False)
     assert np.array_equal(out[26:40, 46:55], frame[26:40, 46:55])   # face area untouched
     assert not np.array_equal(out, frame)                            # the event box is still drawn
+
+
+def test_training_frame_has_no_event_box():
+    from carlyn_inference.worker import training_image
+    frame = textured_frame()
+    assert np.array_equal(training_image(frame, [PERSON], [], blur=False), frame)
+
+
+def test_training_frame_pixelates_faces_when_the_camera_asks_for_it():
+    from carlyn_inference.worker import training_image
+    frame = textured_frame()
+    out = training_image(frame, [PERSON], [], blur=True)
+    assert out[26:40, 46:55].std() < frame[26:40, 46:55].std() * 0.5
+    assert np.array_equal(out[150:, :], frame[150:, :])   # no box drawn anywhere else

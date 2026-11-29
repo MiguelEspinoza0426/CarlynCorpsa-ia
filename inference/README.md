@@ -105,6 +105,7 @@ C:\venvs\carlyn\Scripts\pip install -r requirements-dev.txt
 | `BLUR_STREAM` | Interruptor general del pixelado de rostros en el video en vivo. Con `true`, cada cámara decide con su opción «Pixelar rostros» de la plataforma; `false` lo desactiva en todas (las evidencias siguen la opción de cada cámara) | `true` |
 | `VIEW_ONLY_CAMERAS` | Nombres o ids de cámaras separados por coma que solo muestran el video en vivo: sin análisis, reglas, alertas ni métricas, y sin usar la GPU. Si la cámara tiene «Pixelar rostros», no muestra video (sin análisis no se sabe dónde están las caras) | vacío |
 | `STREAM_FPS` | Fotogramas por segundo del video en vivo. Es independiente del análisis, que va a los «FPS objetivo» de cada cámara; el límite real lo pone la cámara | `30` |
+| `EVIDENCE_TRAINING_FRAME` | Cada alerta sube también su cuadro sin el recuadro del evento y a resolución completa (rostros pixelados si la cámara lo pide). La API lo usa en la exportación «Dataset de reentrenamiento» de Historial en lugar de la captura con recuadro. `false` lo desactiva (ahorra subida) | `true` |
 | `DATASET_CAPTURE` | Nombres o ids de cámaras separados por coma (`*` = todas las analizadas) cuyos cuadros se guardan como dataset para Roboflow. Ver «Captura de dataset» | vacío (apagado) |
 | `DATASET_DIR` | Carpeta donde se crea `captura_nodo_<cámara>/` | `../ml/datasets` |
 | `DATASET_INTERVAL_SEC`, `DATASET_HARD_INTERVAL_SEC` | Segundos mínimos entre cuadros guardados de una cámara: normales y casos difíciles | `120`, `30` |

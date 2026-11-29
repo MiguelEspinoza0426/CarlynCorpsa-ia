@@ -24,6 +24,14 @@ def evidence_image(frame, event: EventOut, persons: list[PersonObs], keypoints, 
     return blur_faces(image, persons, keypoints) if blur else image
 
 
+def training_image(frame, persons: list[PersonObs], keypoints, blur: bool):
+    """Frame of an alert for retraining: nothing drawn on it, full resolution; faces pixelated when the camera asks for it."""
+    return blur_faces(frame, persons, keypoints) if blur else frame
+
+
+TRAINING_JPEG_QUALITY = 92
+
+
 
 class CameraWorker(threading.Thread):
     def __init__(self, camera: CameraConfig, node: NodeConfig, settings: Settings, outbox: Outbox):
@@ -156,10 +164,14 @@ class CameraWorker(threading.Thread):
             if camera.blur_faces:   # without pixelation the face keypoints are not needed: no GPU spent on them
                 with GPU.turn(self.camera.id, self.camera.target_fps):
                     keypoints = self.detector.face_keypoints(frame)
+            training = None
+            if self.settings.evidence_training_frame:
+                # One per frame: every event of this frame shares it.
+                training = encode_jpeg(training_image(frame, detections.persons, keypoints, camera.blur_faces), TRAINING_JPEG_QUALITY)
             for event in events:
                 snapshot = evidence_image(frame, event, detections.persons, keypoints, camera.blur_faces)
                 self.outbox.add_event(event_payload(camera.id, event, self.settings.model_version),
-                                      encode_jpeg(snapshot, 85, max_width=1280))
+                                      encode_jpeg(snapshot, 85, max_width=1280), training)
                 log.info("[%s] %s in zone %s (track %s)", camera.name, event.type, event.zone_id, event.track_id)
 
         # The live video draws these detections over the raw frames that follow, at its own rate.

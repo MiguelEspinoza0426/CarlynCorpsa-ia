@@ -43,6 +43,12 @@ def test_disabled_by_default(tmp_path):
     assert not any(tmp_path.iterdir())
 
 
+def test_the_platform_turns_it_on_per_camera(tmp_path):
+    capture = create_capture("id-1", "Camara 1", Settings(dataset_dir=str(tmp_path)), enabled=True)
+    assert capture is not None
+    capture.close()
+
+
 def test_labels_use_unified_classes():
     lines = label_lines([person()], [("guantes", (0.1, 0.7, 0.05, 0.05), 0.8), ("casco", (0, 0, 0.1, 0.1), 0.9)])
     assert lines[0].split()[0] == str(CLASSES.index("persona"))

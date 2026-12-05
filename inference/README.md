@@ -106,7 +106,7 @@ C:\venvs\carlyn\Scripts\pip install -r requirements-dev.txt
 | `VIEW_ONLY_CAMERAS` | Nombres o ids de cámaras separados por coma que solo muestran el video en vivo: sin análisis, reglas, alertas ni métricas, y sin usar la GPU. Si la cámara tiene «Pixelar rostros», no muestra video (sin análisis no se sabe dónde están las caras) | vacío |
 | `STREAM_FPS` | Fotogramas por segundo del video en vivo. Es independiente del análisis, que va a los «FPS objetivo» de cada cámara; el límite real lo pone la cámara | `30` |
 | `EVIDENCE_TRAINING_FRAME` | Cada alerta sube también su cuadro sin el recuadro del evento y a resolución completa (rostros pixelados si la cámara lo pide). La API lo usa en la exportación «Dataset de reentrenamiento» de Historial en lugar de la captura con recuadro. `false` lo desactiva (ahorra subida) | `true` |
-| `DATASET_CAPTURE` | Nombres o ids de cámaras separados por coma (`*` = todas las analizadas) cuyos cuadros se guardan como dataset para Roboflow. Ver «Captura de dataset» | vacío (apagado) |
+| `DATASET_CAPTURE` | Nombres o ids de cámaras separados por coma (`*` = todas las analizadas) cuyos cuadros se guardan además de las que tienen «Guardar cuadros para entrenar el modelo» en la plataforma. Ver «Captura de dataset» | vacío |
 | `DATASET_DIR` | Carpeta donde se crea `captura_nodo_<cámara>/` | `../ml/datasets` |
 | `DATASET_INTERVAL_SEC`, `DATASET_HARD_INTERVAL_SEC` | Segundos mínimos entre cuadros guardados de una cámara: normales y casos difíciles | `120`, `30` |
 | `DATASET_HARD_CONF` | Confianza de EPP por debajo de la cual un cuadro cuenta como caso difícil | `0.5` |
@@ -160,7 +160,7 @@ $env:SOURCE_OVERRIDES = '{"Soldadura - Nave 1": "C:/ruta/video.mp4"}'
 
 ## Captura de dataset para Roboflow
 
-Con `DATASET_CAPTURE` el servicio guarda, mientras trabaja, cuadros de las cámaras para etiquetarlos y reentrenar el modelo de EPP. No usa la GPU: aprovecha las detecciones que ya hizo. La compresión y la escritura en disco van en un hilo aparte; si el disco se atrasa, se pierde el cuadro, no el análisis.
+Con **«Guardar cuadros para entrenar el modelo»** activo en la cámara (Parámetros → Cámaras), o con `DATASET_CAPTURE`, el servicio guarda, mientras trabaja, cuadros de las cámaras para etiquetarlos y reentrenar el modelo de EPP. No usa la GPU: aprovecha las detecciones que ya hizo. La compresión y la escritura en disco van en un hilo aparte; si el disco se atrasa, se pierde el cuadro, no el análisis.
 
 ```powershell
 $env:DATASET_CAPTURE = "Camara 1"      # o "*" para todas las cámaras analizadas
@@ -180,6 +180,8 @@ La carpeta `ml/datasets/captura_nodo_<cámara>/` queda lista para subirla a Robo
 - `data.yaml`.
 
 La numeración continúa entre reinicios. La fusión de datasets ignora las carpetas `captura_*`, así que nada entra al entrenamiento sin revisar. Las imágenes muestran a los trabajadores sin pixelar: la carpeta queda solo en el PC de la empresa, y conviene vaciarla después de subirla. La subida a Roboflow es manual (sección 2 de `ml/training/README.md`).
+
+**Etiquetado en la plataforma (lo habitual):** cada noche a la 01:00 la API pasa los días anteriores a **Parámetros → Entrenamiento del modelo › Etiquetado** como imágenes pendientes, con estas detecciones como sugerencias, y los borra de este PC (así no se llena `DATASET_MAX_MB`). El PC tiene que estar encendido a esa hora; si no, se agregan la noche siguiente o con «Agregar imágenes › Equipo de IA › Agregar los días anteriores a hoy». Flujo semanal sugerido: etiquetar durante la semana y reentrenar el fin de semana desde **Reentrenar**, que muestra cuántas imágenes nuevas hay desde el último entrenamiento.
 
 **Descarga desde la plataforma:** en **Historial y reportes → Dataset de las cámaras** (supervisores y administradores) aparece cada día capturado por cámara, con su número de cuadros y tamaño. Cada día se descarga como ZIP listo para Roboflow y, después, se puede borrar del PC de la empresa desde el mismo diálogo. Si la carpeta había llegado a `DATASET_MAX_MB`, la captura se reanuda. La API pide el ZIP a este servicio (`/dataset/...`, con `X-Internal-Key`), así que el PC tiene que estar encendido y con el servicio corriendo. Cada descarga y cada borrado quedan en la auditoría.
 

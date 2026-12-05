@@ -79,6 +79,8 @@ class CameraConfig:
     blur_faces: bool = True
     # SAHI and contrast correction; changing them restarts the camera's worker (new models).
     inference: InferenceConfig = InferenceConfig()
+    # "Guardar cuadros para entrenar" in the platform: keep frames to label them (see dataset_capture.py).
+    dataset_capture: bool = False
 
     @property
     def slicing(self) -> SliceConfig:
@@ -126,5 +128,6 @@ def parse(data: dict) -> NodeConfig:
         active_model=data["model"].get("activeVersion") or None,
         cameras=[CameraConfig(c["id"], c["name"], c["streamUrl"], c.get("credentialsRef"), c["targetFps"],
                               [zone(z) for z in c.get("zones", [])], c.get("blurFaces", True),
-                              InferenceConfig.parse(c.get("inference"))) for c in data["cameras"]],
+                              InferenceConfig.parse(c.get("inference")), bool(c.get("datasetCapture", False)))
+                 for c in data["cameras"]],
     )

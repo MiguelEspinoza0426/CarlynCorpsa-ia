@@ -190,9 +190,9 @@ class DatasetCapture:
             log.info("[%s] %d dataset frames saved in %s", self.prefix, self.saved, self.folder)
 
 
-def create_capture(camera_id: str, camera_name: str, settings) -> DatasetCapture | None:
-    """The camera's capture when DATASET_CAPTURE selects it, else None."""
-    if not wanted(camera_id, camera_name, settings.dataset_capture):
+def create_capture(camera_id: str, camera_name: str, settings, enabled: bool = False) -> DatasetCapture | None:
+    """The camera's capture when the platform turns it on for the camera (`enabled`) or DATASET_CAPTURE selects it, else None."""
+    if not enabled and not wanted(camera_id, camera_name, settings.dataset_capture):
         return None
     return DatasetCapture(camera_name, CaptureSettings(Path(settings.dataset_dir), settings.dataset_interval_sec,
                                                       settings.dataset_hard_interval_sec, settings.dataset_hard_conf,

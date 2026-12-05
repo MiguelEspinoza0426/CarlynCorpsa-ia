@@ -129,9 +129,11 @@ class InferenceService:
                     GPU.forget(camera_id)
             for camera in node.cameras:
                 worker = self.workers.get(camera.id)
-                # The source, the rate and the inference block are fixed when a worker starts: changing them restarts it.
+                # The source, the rate, the inference block and the dataset capture are fixed when a worker starts:
+                # changing them restarts it.
                 if worker is not None and (worker.camera.source_key != camera.source_key or worker.camera.target_fps != camera.target_fps
-                                           or worker.camera.inference != camera.inference):
+                                           or worker.camera.inference != camera.inference
+                                           or worker.camera.dataset_capture != camera.dataset_capture):
                     worker.stop()
                     worker = None
                 if worker is None:

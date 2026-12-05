@@ -41,7 +41,7 @@
     {
       "id": "01a1...", "name": "Soldadura - Nave 1",
       "streamUrl": "rtsp://192.168.100.14:554/Streaming/Channels/102",
-      "credentialsRef": "CAM_DVR1", "targetFps": 5, "blurFaces": true,
+      "credentialsRef": "CAM_DVR1", "targetFps": 5, "blurFaces": true, "datasetCapture": false,
       "inference": {
         "personConfidence": 0.2, "imgSize": null, "minPersonHeightPx": 120,
         "slice": { "enabled": true, "tileSize": 320, "overlap": 0.2, "roi": [0.0, 0.06, 1.0, 0.5] },
@@ -86,6 +86,7 @@
 - `inference.slice` (si `enabled` es `false`, SAHI está apagado): detección de personas lejanas por mosaicos. Además de la pasada al cuadro completo, el nodo analiza mosaicos de `tileSize` px con un solape `overlap` (0–0,5), solo dentro de `roi` = `[x1, y1, x2, y2]` normalizado. Ejemplo: la franja del fondo de la nave en Camara 1, sin la fecha del DVR.
 - `inference.preprocess` (por defecto `none`): corrección de contraste antes de detectar, para contraluz o zonas oscuras. `mode` puede ser `clahe` (con `clipLimit`) o `gamma` (con `gamma` > 1 para aclarar). Se aplica dentro de `roi` si se indica; si no, en la ROI de SAHI o en todo el cuadro. Las evidencias y el video en vivo no se modifican.
 - `blurFaces` (por defecto `true`): pixelar los rostros en el **video en vivo** y en las **evidencias de los eventos** de esa cámara. Lo cambia un administrador en el formulario de la cámara. El snapshot del editor de zonas se pixela siempre.
+- `datasetCapture` (por defecto `false`): «Guardar cuadros para entrenar el modelo» en el formulario de la cámara. El nodo guarda cuadros de esa cámara para etiquetarlos (ver 2.7); cambiarlo reinicia el worker de la cámara. La variable `DATASET_CAPTURE` del nodo también la activa.
 - La API llama a `POST {Inference:BaseUrl}/config/reload` al guardar cambios. Aun así, el nodo debe consultar `config` periódicamente (cada ~30 s, con `If-None-Match`).
 
 ### 2.2 `POST /api/ingest/events`
@@ -180,6 +181,15 @@ Flujo: el administrador crea una clase EPP, se etiquetan imágenes en **Parámet
 5. Ante cualquier error envía `failed` `{ "error": "…" }`. En todos los casos **reanuda el análisis** con el modelo que tenía.
 
 El modelo nuevo no se usa solo: el administrador compara las métricas y lo activa (`POST /api/training/models/{id}/activate`), lo que cambia `model.activeVersion` y recarga la configuración. `POST /api/training/models/node-default` vuelve a `MODEL_PATH`. No se puede activar otro modelo mientras se entrena.
+
+### 2.7 Captura diaria y etiquetado
+
+1. El nodo guarda cuadros de las cámaras con `datasetCapture` en `captura_nodo_<cámara>/`, separados por día.
+2. **Cada noche** a la hora `Training:AutoImport:Hour` (01:00 por defecto) la API pide `GET /dataset/days` y, por cada día anterior a hoy, descarga su ZIP en lotes de hasta 2000 cuadros nuevos (`POST /api/labeling/import/node-day` internamente), los agrega a la cola como **Pendientes** con las detecciones del modelo como sugerencias y la cámara de la plataforma, y luego borra el día del nodo (`DELETE /dataset/{folder}/{day}`). El día en curso no se toca. Si el nodo no responde o un día falla, queda en el nodo y se reintenta la noche siguiente.
+3. `POST /api/labeling/import/node-days` (supervisores y administradores) hace lo mismo en el momento: `{ "days", "imported", "deletedDays", "errors": ["captura_nodo_camara1 2026-12-04: …"] }`. Es el botón «Agregar los días anteriores a hoy» del diálogo de importación.
+4. `GET /api/labeling/summary` incluye `labeledSinceLastTraining` (imágenes etiquetadas o corregidas desde que empezó el último entrenamiento terminado), `lastTrainingAt` y `autoImportHour` (`null` si la importación nocturna está apagada).
+
+Configuración de la API (`appsettings.json` o variables `Training__AutoImport__*`): `Enabled` (`true`), `Hour` (`1`, hora local) y `DeleteFromNode` (`true`).
 
 ## 3. Endpoints del servicio Python (consumidos por la API)
 

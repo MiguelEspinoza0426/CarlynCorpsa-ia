@@ -258,6 +258,13 @@ def test_service_starts_restarts_and_stops_workers():
     service.apply(config_module.parse(sliced))
     assert restarted.stopped and service.workers["cam-1"] is not restarted   # new models for the new slicing
 
+    resliced = service.workers["cam-1"]
+    assert not resliced.camera.dataset_capture
+    capturing = json.loads(json.dumps(sliced))
+    capturing["cameras"][0]["datasetCapture"] = True       # "Guardar cuadros para entrenar" turned on in the platform
+    service.apply(config_module.parse(capturing))
+    assert resliced.stopped and service.workers["cam-1"].camera.dataset_capture
+
     service.apply(config_module.parse({**CONFIG, "cameras": []}))
     assert service.workers == {}
 

@@ -204,7 +204,9 @@ def trainable_weights(model_path: str) -> Path:
 def ultralytics_train(weights: Path, data_yaml: Path, epochs: int, project: Path, name: str, settings,
                       on_progress: Callable[[int, int, int, bool], bool]) -> Path:
     """Fine-tunes `weights`. `on_progress(epoch, batch, batches, epoch_done)` (epoch 1-based) is called after every
-    batch and at the end of every epoch; returning False stops at the end of the current batch."""
+    batch and at the end of every epoch; returning False aborts right after the current batch with TrainingCancelled.
+    (Setting `trainer.stop` would still run a full validation before stopping: minutes on a GTX 1650 with the
+    cameras paused.)"""
     from ultralytics import YOLO
 
     model = YOLO(str(weights))
@@ -216,12 +218,12 @@ def ultralytics_train(weights: Path, data_yaml: Path, epochs: int, project: Path
     def batch_end(trainer):
         done["batch"] += 1
         if not on_progress(trainer.epoch + 1, done["batch"], len(trainer.train_loader), False):
-            trainer.stop = True
+            raise TrainingCancelled()
 
     def epoch_end(trainer):
         batches = len(trainer.train_loader)
         if not on_progress(trainer.epoch + 1, batches, batches, True):
-            trainer.stop = True
+            raise TrainingCancelled()
 
     model.add_callback("on_train_epoch_start", epoch_start)
     model.add_callback("on_train_batch_end", batch_end)

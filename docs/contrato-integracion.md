@@ -196,7 +196,7 @@ El modelo nuevo no se usa solo: el administrador compara las métricas y lo acti
 | DELETE | `/dataset/{folder}/{day}` | Borra los cuadros y etiquetas de ese día: `{ "deleted": n }`. Si la captura estaba llena, se reanuda |
 | POST | `/training/{jobId}` | Inicia el reentrenamiento en segundo plano (ver 2.6): `202`. `409` si ya hay uno en curso |
 | POST | `/training/{jobId}/cancel` | Pide detener ese entrenamiento (termina la época en curso y reanuda el análisis) |
-| GET | `/training/status` | `{ "running", "jobId", "stage", "epoch", "modelVersion", "modelClasses": ["calzado", …, "persona"] }`: lo que entrena y el modelo que corre ahora |
+| GET | `/training/status` | `{ "running", "jobId", "stage", "epoch", "modelVersion", "modelClasses": ["calzado", …, "persona"], "progress" }`: lo que entrena y el modelo que corre ahora. Mientras entrena, `progress` es `{ "stage", "epoch", "epochs", "batch", "batches", "percent", "etaSeconds" }` (lote en curso de la época, `percent` 0–100 de la etapa de entrenamiento y segundos restantes, `null` hasta poder estimarlos); si no entrena, `null`. La API lo devuelve en `GET /api/training/status` como `progress` para la barra del front |
 
 Todos exigen `X-Internal-Key`.
 

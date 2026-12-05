@@ -114,7 +114,7 @@ C:\venvs\carlyn\Scripts\pip install -r requirements-dev.txt
 | `DATASET_MAX_MB` | Tamaño máximo de la carpeta de cada cámara; al llegar, la captura se detiene con un aviso en el log | `5000` |
 | `MODELS_DIR` | Carpeta de los modelos entrenados desde la plataforma (`<versión>/weights/best.pt`). Ver «Reentrenamiento desde la plataforma» | `../ml/models` |
 | `TRAINING_BASE_DATASET` | Dataset YOLO que se une a las imágenes etiquetadas en la plataforma al reentrenar | `../ml/epp_unificado_persona_v3` |
-| `TRAINING_IMGSZ`, `TRAINING_BATCH`, `TRAINING_WORKERS` | Resolución, imágenes por lote y procesos de carga del reentrenamiento. Baje `TRAINING_BATCH` si la GPU se queda sin memoria | `640`, `16`, `4` |
+| `TRAINING_IMGSZ`, `TRAINING_BATCH`, `TRAINING_WORKERS` | Resolución, imágenes por lote y procesos de carga del reentrenamiento. `TRAINING_BATCH=-1` (AutoBatch) elige el lote que ocupa ~60 % de la memoria de la GPU, así sirve igual en la RTX 5070 que en una GTX 1650 de 4 GB; un número fijo (p. ej. `4`) lo fuerza | `640`, `-1`, `4` |
 | `REMOTE_LOG_LEVEL` | Nivel mínimo de los logs que se envían a la API para la página **Logs del sistema** (`DEBUG`, `INFO`, `WARNING`, `ERROR`); `OFF` lo desactiva | `INFO` |
 
 ## Ejecución
@@ -189,7 +189,7 @@ Para enseñar al modelo un EPP nuevo sin salir de la plataforma (`carlyn_inferen
 
 1. En **Parámetros → Clases EPP** se crea la clase (el código es el nombre de la clase en el modelo, p. ej. `casco`). Mientras el modelo no la conozca aparece como «Sin entrenar».
 2. En **Parámetros → Entrenamiento del modelo › Etiquetado** se agregan imágenes (cuadros de alertas, días capturados por este equipo o fotos subidas) y se dibujan las cajas. Los días capturados traen las detecciones del modelo como sugerencias.
-3. En **Reentrenar** se elige el número de épocas. La API llama a `POST /training/{jobId}` y este equipo descarga las imágenes etiquetadas, las une con `TRAINING_BASE_DATASET` (las clases se remapean por nombre), **pausa el análisis de todas las cámaras** (quedan en solo video) y ajusta el modelo activo con Ultralytics. El avance por época se ve en la plataforma, que también puede cancelarlo.
+3. En **Reentrenar** se elige el número de épocas. La API llama a `POST /training/{jobId}` y este equipo descarga las imágenes etiquetadas, las une con `TRAINING_BASE_DATASET` (las clases se remapean por nombre), **pausa el análisis de todas las cámaras** (quedan en solo video) y ajusta el modelo activo con Ultralytics. La plataforma muestra una barra de progreso que avanza lote por lote (época y lote en curso, porcentaje y tiempo restante, que este equipo calcula con la velocidad medida) y permite cancelarlo.
 4. Al terminar compara el modelo nuevo con el actual en el split de validación (mAP50 por clase), guarda los pesos en `MODELS_DIR/<versión>/weights/best.pt`, reanuda el análisis con el modelo de siempre y envía las métricas.
 5. En **Modelos** el administrador revisa las métricas y lo activa. La configuración trae `model.activeVersion` y el servicio reinicia las cámaras con esos pesos; «Volver al modelo del equipo de IA» regresa a `MODEL_PATH`.
 
@@ -198,6 +198,7 @@ Advertencias:
 - **Pocas imágenes:** con menos de unas 50 cajas de la clase nueva el resultado es solo una prueba; para producción se necesitan cientos, de varias cámaras y días.
 - **El dataset base no tiene la clase nueva:** si en esas imágenes aparece el EPP nuevo sin etiquetar, el modelo lo aprende como fondo. Por eso el modelo nuevo no se activa solo y conviene comparar también las clases existentes.
 - **Sin alertas mientras entrena:** en la RTX 5070 son del orden de 1–2 h para 60 épocas.
+- **GTX 1650 (4 GB):** entrena varias veces más lento. Ultralytics desactiva allí la media precisión (AMP), así que entrena en FP32, y el lote es más chico. Con `TRAINING_BATCH=-1` el lote se ajusta solo y, si aun así falta memoria en la primera época, Ultralytics lo reduce a la mitad y reintenta. Cuente con muchas horas para 60 épocas: conviene empezar con pocas (10–20), ver el tiempo restante en la barra y entrenar fuera del horario de trabajo. Después del primer entrenamiento, la plataforma estima la duración con la velocidad medida en este equipo.
 - **TensorRT:** el modelo nuevo se usa en `.pt`. Si se quiere exportar a TensorRT, siga la sección siguiente con `MODELS_DIR/<versión>/weights/best.pt` y apunte `MODEL_PATH` al motor.
 
 ## TensorRT (HU-35)

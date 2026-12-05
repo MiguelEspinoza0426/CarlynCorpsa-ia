@@ -74,7 +74,7 @@ class Settings:
     # Dataset the platform images are added to, so the model does not forget what it already knew; empty = only the platform's.
     training_base_dataset: str = str(REPO / "ml/epp_unificado_persona_v3")
     training_imgsz: int = 640
-    training_batch: int = 16
+    training_batch: int = -1   # -1: Ultralytics picks it from the free GPU memory (AutoBatch)
     training_workers: int = 4
 
     @property

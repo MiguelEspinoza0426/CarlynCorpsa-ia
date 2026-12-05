@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
@@ -201,22 +202,32 @@ def trainable_weights(model_path: str) -> Path:
 # ---------- Ultralytics (not unit tested: needs a GPU) ----------
 
 def ultralytics_train(weights: Path, data_yaml: Path, epochs: int, project: Path, name: str, settings,
-                      on_epoch: Callable[[int], bool]) -> Path:
-    """Fine-tunes `weights`; `on_epoch(epoch)` returning False stops at the end of the current batch."""
+                      on_progress: Callable[[int, int, int, bool], bool]) -> Path:
+    """Fine-tunes `weights`. `on_progress(epoch, batch, batches, epoch_done)` (epoch 1-based) is called after every
+    batch and at the end of every epoch; returning False stops at the end of the current batch."""
     from ultralytics import YOLO
 
     model = YOLO(str(weights))
+    done = {"batch": 0}
 
-    def epoch_end(trainer):
-        if not on_epoch(trainer.epoch + 1):
-            trainer.stop = True
+    def epoch_start(trainer):
+        done["batch"] = 0
 
     def batch_end(trainer):
-        if not on_epoch(-1):        # -1: only asks whether to continue (cancellation), no progress report
+        done["batch"] += 1
+        if not on_progress(trainer.epoch + 1, done["batch"], len(trainer.train_loader), False):
             trainer.stop = True
 
-    model.add_callback("on_fit_epoch_end", epoch_end)
+    def epoch_end(trainer):
+        batches = len(trainer.train_loader)
+        if not on_progress(trainer.epoch + 1, batches, batches, True):
+            trainer.stop = True
+
+    model.add_callback("on_train_epoch_start", epoch_start)
     model.add_callback("on_train_batch_end", batch_end)
+    model.add_callback("on_fit_epoch_end", epoch_end)
+    # batch=-1: Ultralytics measures the GPU and uses ~60 % of its memory (4 GB on a GTX 1650, where it also trains
+    # without AMP). With a fixed batch that does not fit, it halves it during the first epoch.
     model.train(data=str(data_yaml), epochs=epochs, imgsz=settings.training_imgsz, batch=settings.training_batch,
                 workers=settings.training_workers, device=settings.torch_device, patience=max(10, epochs // 3),
                 project=str(project), name=name, exist_ok=True, plots=False, verbose=False)
@@ -227,11 +238,16 @@ def ultralytics_evaluate(weights: Path, data_yaml: Path, settings) -> Evaluation
     from ultralytics import YOLO
 
     model = YOLO(str(weights))
-    result = model.val(data=str(data_yaml), split="val", imgsz=settings.training_imgsz, batch=settings.training_batch,
+    result = model.val(data=str(data_yaml), split="val", imgsz=settings.training_imgsz, batch=eval_batch(settings.training_batch),
                        device=settings.torch_device, plots=False, verbose=False, workers=0)
     names = model.names
     classes = {names[int(c)]: ClassScore(0, float(ap)) for c, ap in zip(result.box.ap_class_index, result.box.ap50)}
     return Evaluation(float(result.box.map50), classes)
+
+
+def eval_batch(training_batch: int) -> int:
+    """Validation does not keep gradients: the training batch is enough, and 8 when the training batch is automatic."""
+    return training_batch if training_batch > 0 else 8
 
 
 def model_classes(weights: str) -> list[str]:
@@ -241,20 +257,40 @@ def model_classes(weights: str) -> list[str]:
     return [names[k] for k in sorted(names)]
 
 
+# ---------- progress ----------
+
+def training_fraction(epoch: int, epochs: int, batch: int, batches: int) -> float:
+    """Share of the training done (0..1); `epoch` is 1-based and `batch` the batches finished in it."""
+    if epochs <= 0 or batches <= 0 or epoch <= 0:
+        return 0.0
+    return min(1.0, ((epoch - 1) * batches + min(batch, batches)) / (epochs * batches))
+
+
+def eta_seconds(elapsed: float, fraction: float) -> int | None:
+    """Seconds left at the speed so far; None until there is enough to estimate (1 % or 30 s)."""
+    if fraction <= 0 or (fraction < 0.01 and elapsed < 30):
+        return None
+    return max(0, round(elapsed / fraction - elapsed))
+
+
 # ---------- runner ----------
 
 class TrainingRunner:
     """One training at a time on this node. `trainer`, `evaluator` and `classes_of` are replaced in tests."""
 
     def __init__(self, service, api, trainer=ultralytics_train, evaluator=ultralytics_evaluate, classes_of=model_classes,
-                 clock=datetime.now):
+                 clock=datetime.now, monotonic=time.monotonic):
         self.service, self.api = service, api
-        self.trainer, self.evaluator, self.classes_of, self.clock = trainer, evaluator, classes_of, clock
+        self.trainer, self.evaluator, self.classes_of, self.clock, self.monotonic = trainer, evaluator, classes_of, clock, monotonic
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.job_id: str | None = None
         self.stage: str | None = None
         self.epoch = 0
+        self.epochs = 0
+        self.batch = 0
+        self.batches = 0
+        self._training_started: float | None = None
         self._cancel = threading.Event()
         self._classes_cache: tuple[str, list[str]] | None = None
 
@@ -268,6 +304,8 @@ class TrainingRunner:
             if self.running:
                 return job_id == self.job_id
             self.job_id, self.stage, self.epoch = job_id, "Preparing", 0
+            self.epochs = self.batch = self.batches = 0
+            self._training_started = None
             self._cancel.clear()
             self._thread = threading.Thread(target=self._run, args=(job_id,), daemon=True, name=f"training-{job_id[:8]}")
             self._thread.start()
@@ -286,7 +324,18 @@ class TrainingRunner:
     def status(self) -> dict:
         model_path = self.service.settings.model_path
         return {"running": self.running, "jobId": self.job_id if self.running else None, "stage": self.stage if self.running else None,
-                "epoch": self.epoch, "modelVersion": self.service.settings.model_version, "modelClasses": self.current_classes(model_path)}
+                "epoch": self.epoch, "modelVersion": self.service.settings.model_version, "modelClasses": self.current_classes(model_path),
+                "progress": self.progress() if self.running else None}
+
+    def progress(self) -> dict:
+        """Detail of the stage for the progress bar: epoch in course, batches of it, share of the training and time left."""
+        training = self.stage == "Training"
+        epoch = min(self.epoch + 1, self.epochs) if training and self.batch < self.batches else self.epoch
+        fraction = training_fraction(epoch, self.epochs, self.batch, self.batches) if training else (1.0 if self.stage == "Evaluating" else 0.0)
+        elapsed = self.monotonic() - self._training_started if self._training_started is not None else 0.0
+        return {"stage": self.stage, "epoch": epoch, "epochs": self.epochs, "batch": self.batch if training else 0,
+                "batches": self.batches if training else 0, "percent": round(fraction * 100, 1),
+                "etaSeconds": eta_seconds(elapsed, fraction) if training else None}
 
     def current_classes(self, model_path: str) -> list[str]:
         if self._classes_cache is None or self._classes_cache[0] != model_path:
@@ -335,19 +384,23 @@ class TrainingRunner:
             paused = True
 
             epochs = read_job(platform)["epochs"]
+            self.epochs = epochs
             self._report(job_id, "Training", 0)
             version = version_name(self.clock())
 
-            def on_epoch(epoch: int) -> bool:
-                if epoch < 0:
+            def on_progress(epoch: int, batch: int, batches: int, epoch_done: bool) -> bool:
+                if self._training_started is None:
+                    self._training_started = self.monotonic()
+                self.batch, self.batches = batch, batches
+                if not epoch_done:
                     return not self._cancel.is_set()
                 try:
-                    self._report(job_id, "Training", epoch)
+                    self._report(job_id, "Training", epoch)   # the platform stores whole epochs
                 except TrainingCancelled:
                     return False
                 return True
 
-            new_weights = self.trainer(current_weights, dataset / "data.yaml", epochs, Path(settings.models_dir), version, settings, on_epoch)
+            new_weights = self.trainer(current_weights, dataset / "data.yaml", epochs, Path(settings.models_dir), version, settings, on_progress)
             if self._cancel.is_set():
                 raise TrainingCancelled()
 

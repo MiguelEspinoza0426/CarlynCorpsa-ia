@@ -7,8 +7,8 @@ import yaml
 
 from carlyn_inference import config as config_module
 from carlyn_inference.settings import Settings
-from carlyn_inference.training import (ClassScore, Evaluation, TrainingRunner, build_dataset, metrics_payload, remap_lines,
-                                       remapped_valid, trainable_weights)
+from carlyn_inference.training import (ClassScore, Evaluation, TrainingRunner, build_dataset, eta_seconds, eval_batch,
+                                       metrics_payload, remap_lines, remapped_valid, trainable_weights, training_fraction)
 
 BASE_CLASSES = ["careta_soldar", "guantes", "lentes", "persona"]
 JOB_CLASSES = ["careta_soldar", "guantes", "casco", "persona"]
@@ -119,18 +119,22 @@ def platform_zip(tmp_path: Path, epochs=3) -> bytes:
     return target.read_bytes()
 
 
-def make_runner(tmp_path, api, fail=False):
+def make_runner(tmp_path, api, fail=False, snapshots=None):
     (tmp_path / "models").mkdir()
     (tmp_path / "current.pt").write_bytes(b"pt")
     settings = Settings(model_path=str(tmp_path / "current.pt"), models_dir=str(tmp_path / "models"), training_base_dataset="")
     service = FakeService(settings)
     trained = []
 
-    def trainer(weights, data_yaml, epochs, project, name, s, on_epoch):
+    def trainer(weights, data_yaml, epochs, project, name, s, on_progress):
         if fail:
             raise RuntimeError("CUDA out of memory")
         for epoch in range(1, epochs + 1):
-            if not on_epoch(-1) or not on_epoch(epoch):
+            if not on_progress(epoch, 1, 2, False):
+                break
+            if snapshots is not None:
+                snapshots.append(runner.status()["progress"])
+            if not on_progress(epoch, 2, 2, False) or not on_progress(epoch, 2, 2, True):
                 break
         trained.append((weights, yaml.safe_load(Path(data_yaml).read_text())["names"]))
         return project / name / "weights" / "best.pt"
@@ -139,8 +143,9 @@ def make_runner(tmp_path, api, fail=False):
         names = yaml.safe_load(Path(data_yaml).read_text())["names"]
         return Evaluation(0.5, {n: ClassScore(0, 0.5) for n in names})
 
+    ticks = iter(range(0, 10_000, 60))   # every call to the monotonic clock advances one minute
     runner = TrainingRunner(service, api, trainer=trainer, evaluator=evaluator, classes_of=lambda path: BASE_CLASSES,
-                            clock=lambda: datetime(2026, 12, 5, 18, 30))
+                            clock=lambda: datetime(2026, 12, 5, 18, 30), monotonic=lambda: next(ticks))
     return runner, service, trained
 
 
@@ -187,7 +192,8 @@ def test_a_failed_job_is_reported_and_the_analysis_resumes(tmp_path):
 def test_the_status_lists_the_classes_of_the_current_model(tmp_path):
     runner, _, _ = make_runner(tmp_path, FakeApi(b""))
     status = runner.status()
-    assert status == {"running": False, "jobId": None, "stage": None, "epoch": 0, "modelVersion": "current", "modelClasses": BASE_CLASSES}
+    assert status == {"running": False, "jobId": None, "stage": None, "epoch": 0, "modelVersion": "current", "modelClasses": BASE_CLASSES,
+                      "progress": None}
 
 
 def test_the_active_model_and_the_pause_restart_the_cameras(tmp_path):
@@ -248,3 +254,37 @@ def test_training_endpoints(tmp_path):
 
     without = TestClient(create_app(make_service(), "secret"))
     assert without.post("/training/j1", headers=key).status_code == 503
+
+
+def test_training_fraction_counts_the_batches_of_every_epoch():
+    assert training_fraction(1, 4, 0, 10) == 0
+    assert training_fraction(1, 4, 5, 10) == 0.125
+    assert training_fraction(3, 4, 10, 10) == 0.75
+    assert training_fraction(4, 4, 99, 10) == 1
+    assert training_fraction(0, 0, 0, 0) == 0
+
+
+def test_eta_waits_for_enough_progress_and_scales_the_elapsed_time():
+    assert eta_seconds(10, 0.001) is None
+    assert eta_seconds(600, 0.25) == 1800
+    assert eta_seconds(60, 0.005) == 11940
+    assert eta_seconds(100, 1) == 0
+
+
+def test_validation_batch_when_the_training_batch_is_automatic():
+    assert eval_batch(-1) == 8
+    assert eval_batch(4) == 4
+
+
+def test_the_status_shows_the_batch_progress_and_the_time_left(tmp_path):
+    api = FakeApi(platform_zip(tmp_path, epochs=2))
+    snapshots = []
+    runner, _, _ = make_runner(tmp_path, api, snapshots=snapshots)
+    runner.start("job-1")
+    runner.join(10)
+    first = snapshots[0]
+    assert first["stage"] == "Training" and first["epoch"] == 1 and first["batch"] == 1 and first["batches"] == 2
+    assert first["epochs"] == 2 and first["percent"] == 25.0
+    assert first["etaSeconds"] is not None and first["etaSeconds"] > 0
+    assert snapshots[1]["epoch"] == 2 and snapshots[1]["percent"] == 75.0
+    assert runner.status()["progress"] is None   # finished

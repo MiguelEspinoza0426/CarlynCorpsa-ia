@@ -9,6 +9,7 @@ from .models import DwellSession, EventOut, EventType, InactivityInterval, Occup
 TRACK_LOST_SEC = 2.0          # a track not seen for this long is closed
 MOVE_EPS = 0.02               # displacement (fraction of the image) considered movement
 DEFAULT_INACTIVITY_SEC = 300
+ZONE_SCOPE = "Zone"           # Rule.cooldown_scope: one alert per zone instead of one per person
 
 
 @dataclass
@@ -62,7 +63,13 @@ class EngineState:
         self.inactivity: list[InactivityInterval] = []
 
     def cooldown_ok(self, rule: Rule, key, now: float) -> bool:
-        """True (and the emission is recorded) if the rule may fire again for this key."""
+        """True (and the emission is recorded) if the rule may fire again for this key.
+
+        `key` identifies the person or object; with a per-zone cooldown it is ignored, so the rule alerts once per zone
+        (a rule belongs to one zone) in each cooldown, whoever triggers it.
+        """
+        if rule.cooldown_scope == ZONE_SCOPE:
+            key = "zone"
         last = self.last_emitted.get((rule.id, key))
         if last is not None and now - last < rule.cooldown_sec:
             return False

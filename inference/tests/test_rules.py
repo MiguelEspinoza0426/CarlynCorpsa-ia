@@ -70,6 +70,17 @@ def test_cooldown_limits_repeated_alerts(camera_factory):
     assert len(feed(engine, [person()], seconds=40, start=30.2)) == 1  # after 60 s, a new alert
 
 
+def test_zone_cooldown_sends_one_alert_for_the_whole_zone(camera_factory):
+    def alerts(scope):
+        welding = zone("weld", "Work", required=["guantes"], rules=[rule("EppMissing", min_duration=1, cooldown=300, scope=scope)])
+        engine = RuleEngine(camera_factory(welding))
+        # Two workers without gloves; the first one is then re-identified by the tracker with a new id.
+        first = feed(engine, [person(track=1), person(box=(0.2, 0.2, 0.1, 0.5), track=2)], seconds=10)
+        return first + feed(engine, [person(track=3), person(box=(0.2, 0.2, 0.1, 0.5), track=2)], seconds=10, start=15.0)
+    assert len(alerts("Person")) == 3        # one per worker, and again for the new track id
+    assert len(alerts("Zone")) == 1          # one alert until the resend interval is over
+
+
 def test_low_confidence_people_are_ignored(camera_factory):
     welding = zone("weld", "Work", required=["guantes"], rules=[rule("EppMissing", min_duration=1, min_conf=0.6)])
     assert feed(RuleEngine(camera_factory(welding)), [person(conf=0.5)], seconds=5) == []

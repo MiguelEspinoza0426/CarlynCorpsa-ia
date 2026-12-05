@@ -7,6 +7,7 @@ from .remote_logs import ApiLogHandler
 from .server import create_app
 from .service import InferenceService
 from .settings import Settings
+from .training import TrainingRunner
 
 
 def main() -> None:
@@ -23,7 +24,7 @@ def main() -> None:
     service.start()
     try:
         # log_config=None: uvicorn's own logging setup (dictConfig) would close the handlers above, remote_logs included.
-        uvicorn.run(create_app(service, settings.internal_key), host=settings.host, port=settings.port, log_level="warning",
+        uvicorn.run(create_app(service, settings.internal_key, TrainingRunner(service, service.api)), host=settings.host, port=settings.port, log_level="warning",
                     log_config=None)
     finally:
         service.stop()

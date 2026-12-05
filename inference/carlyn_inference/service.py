@@ -1,6 +1,8 @@
 """Orchestrator: downloads the configuration from the API, starts/stops camera workers and sends heartbeats."""
 import logging
 import threading
+from dataclasses import replace
+from pathlib import Path
 
 import httpx
 
@@ -14,9 +16,22 @@ from .worker import CameraWorker
 log = logging.getLogger(__name__)
 
 
+def _release_gpu_memory() -> None:
+    """Stopped workers drop their models; the cached CUDA blocks go back to the training (best effort)."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - torch is optional in tests
+        pass
+
+
 class InferenceService:
     def __init__(self, settings: Settings, api: ApiClient | None = None, worker_factory=CameraWorker):
+        # `settings` as configured; `self.settings` is what the workers run with (active model, paused analysis).
+        self.base_settings = settings
         self.settings = settings
+        self.analysis_paused = False
         self.api = api or ApiClient(settings.api_base_url, settings.ingest_api_key)
         self.outbox = Outbox(self.api)
         self.worker_factory = worker_factory
@@ -69,9 +84,42 @@ class InferenceService:
         self.apply(config_module.parse(data))
         return True
 
+    def effective_settings(self, node: NodeConfig) -> Settings:
+        """The node settings with the platform's active model and, while training, every camera as plain live video."""
+        settings = self.base_settings
+        if node.active_model:
+            weights = Path(settings.models_dir) / node.active_model / "weights" / "best.pt"
+            if weights.is_file():
+                settings = replace(settings, model_path=str(weights))
+            else:
+                log.error("The active model %s is not in %s: keeping %s", node.active_model, weights.parent, settings.model_version)
+        if self.analysis_paused:
+            settings = replace(settings, view_only_cameras=settings.view_only_cameras | {c.id for c in node.cameras})
+        return settings
+
+    def pause_analysis(self) -> None:
+        """Training: the cameras keep their live video without detection, and the GPU is left free."""
+        self.analysis_paused = True
+        if self.config is not None:
+            self.apply(self.config)
+
+    def resume_analysis(self) -> None:
+        self.analysis_paused = False
+        if self.config is not None:
+            self.apply(self.config)
+
     def apply(self, node: NodeConfig) -> None:
         with self._lock:
             self.config = node
+            settings = self.effective_settings(node)
+            if settings != self.settings:
+                # Another model or the analysis paused/resumed: every worker restarts with the new settings.
+                log.info("Restarting the cameras: model %s%s", settings.model_version, " (analysis paused)" if self.analysis_paused else "")
+                for camera_id in list(self.workers):
+                    self.workers.pop(camera_id).stop()
+                    GPU.forget(camera_id)
+                self.settings = settings
+                _release_gpu_memory()
             wanted = {c.id: c for c in node.cameras}
             self.outbox.set_active({c.id: frozenset(z.id for z in c.zones) for c in node.cameras})
             for camera_id in list(self.workers):

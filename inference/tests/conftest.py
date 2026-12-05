@@ -11,8 +11,9 @@ LEFT = [(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)]
 RIGHT = [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0)]
 
 
-def rule(type_: str, min_duration: int = 0, cooldown: int = 60, min_conf: float = 0.4) -> Rule:
-    return Rule(id=f"r-{type_}", type=type_, min_duration_sec=min_duration, cooldown_sec=cooldown, min_confidence=min_conf, severity="High")
+def rule(type_: str, min_duration: int = 0, cooldown: int = 60, min_conf: float = 0.4, scope: str = "Person") -> Rule:
+    return Rule(id=f"r-{type_}", type=type_, min_duration_sec=min_duration, cooldown_sec=cooldown, min_confidence=min_conf, severity="High",
+                cooldown_scope=scope)
 
 
 def zone(id_: str, type_: str, polygon=LEFT, required=(), rules=(), thresholds=None) -> Zone:

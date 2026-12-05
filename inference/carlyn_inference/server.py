@@ -19,7 +19,8 @@ from .sources import window as window_source
 BOUNDARY = "frame"
 
 
-def create_app(service: InferenceService, internal_key: str) -> FastAPI:
+def create_app(service: InferenceService, internal_key: str, training=None) -> FastAPI:
+    """`training`: the node's TrainingRunner (None: the training endpoints answer that this node does not train)."""
     app = FastAPI(title="CARLYNCORPSA - servicio de inferencia", version="1.0")
 
     def require_key(x_internal_key: str = Header(default="")) -> None:
@@ -131,6 +132,25 @@ def create_app(service: InferenceService, internal_key: str) -> FastAPI:
         if capture is not None:
             capture.recount()   # a full capture resumes
         return {"deleted": deleted}
+
+    # ---- training (Parámetros › Entrenamiento) ----
+
+    @app.get("/training/status", dependencies=[Depends(require_key)])
+    def training_status():
+        return training.status() if training is not None else {"running": False, "jobId": None, "modelVersion": service.settings.model_version,
+                                                               "modelClasses": []}
+
+    @app.post("/training/{job_id}", status_code=202, dependencies=[Depends(require_key)])
+    def training_start(job_id: str):
+        if training is None:
+            raise HTTPException(status_code=503, detail="Este nodo no entrena modelos")
+        if not training.start(job_id):
+            raise HTTPException(status_code=409, detail="El nodo ya está entrenando otro modelo")
+        return {"started": True}
+
+    @app.post("/training/{job_id}/cancel", status_code=202, dependencies=[Depends(require_key)])
+    def training_cancel(job_id: str):
+        return {"cancelled": training is not None and training.cancel(job_id)}
 
     @app.post("/config/reload", status_code=202, dependencies=[Depends(require_key)])
     def reload():

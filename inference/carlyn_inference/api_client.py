@@ -61,6 +61,30 @@ class ApiClient:
         response = self.http.post("/api/ingest/heartbeat", json={"sentAt": iso(time.time()), "modelVersion": model_version, "cameras": cameras})
         response.raise_for_status()
 
+    # ---- training (Parámetros › Entrenamiento) ----
+
+    def download_training_dataset(self, job_id: str, target) -> None:
+        """Streams the job's ZIP to `target` (it can weigh hundreds of MB)."""
+        with self.http.stream("GET", f"/api/ingest/training/{job_id}/dataset.zip", timeout=httpx.Timeout(30, read=600)) as response:
+            response.raise_for_status()
+            with open(target, "wb") as file:
+                for chunk in response.iter_bytes(1 << 20):
+                    file.write(chunk)
+
+    def training_progress(self, job_id: str, stage: str, epoch: int) -> bool:
+        """Reports the stage and epoch; True when the job was cancelled in the platform."""
+        response = self.http.post(f"/api/ingest/training/{job_id}/progress", json={"status": stage, "epoch": epoch})
+        response.raise_for_status()
+        return bool(response.json().get("cancelled"))
+
+    def training_result(self, job_id: str, version: str, metrics: dict) -> None:
+        response = self.http.post(f"/api/ingest/training/{job_id}/result", json={"version": version, "metrics": metrics})
+        response.raise_for_status()
+
+    def training_failed(self, job_id: str, error: str) -> None:
+        response = self.http.post(f"/api/ingest/training/{job_id}/failed", json={"error": error[:4000]})
+        response.raise_for_status()
+
     def post_logs(self, logs: list[dict]) -> None:
         response = self.http.post("/api/ingest/logs", json={"logs": logs})
         response.raise_for_status()

@@ -14,6 +14,9 @@ class Rule:
     cooldown_sec: int
     min_confidence: float
     severity: str
+    # "Zone": at most one alert of the rule per zone in each cooldown (the inbox does not fill up with one alert per
+    # worker or per lost track); "Person": each track has its own cooldown. Without the field (older API): per person.
+    cooldown_scope: str = "Person"
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,8 @@ class NodeConfig:
     cameras: list[CameraConfig]
     # Minimum confidence per EPP class; classes not listed use CONF.
     epp_min_confidence: dict[str, float] = field(default_factory=dict)
+    # Model trained from the platform to load (MODELS_DIR/<version>); None = MODEL_PATH.
+    active_model: str | None = None
 
 
 def parse(data: dict) -> NodeConfig:
@@ -106,7 +111,8 @@ def parse(data: dict) -> NodeConfig:
             type=z["type"],
             polygon=[(p[0], p[1]) for p in z["polygon"]],
             required_epp=frozenset(z.get("requiredEpp", [])),
-            rules={r["type"]: Rule(r["id"], r["type"], r["minDurationSec"], r["cooldownSec"], r["minConfidence"], r["severity"])
+            rules={r["type"]: Rule(r["id"], r["type"], r["minDurationSec"], r["cooldownSec"], r["minConfidence"], r["severity"],
+                                   r.get("cooldownScope") or "Person")
                    for r in z.get("rules", [])},
             thresholds={t["metric"]: Threshold(t.get("warningValue"), t["criticalValue"]) for t in z.get("thresholds", [])},
         )
@@ -117,6 +123,7 @@ def parse(data: dict) -> NodeConfig:
         epp_classes=frozenset(data["model"]["eppClasses"]),
         epp_min_confidence={k: float(v) for k, v in (data["model"].get("eppMinConfidence") or {}).items()},
         person_class=data["model"]["personClass"],
+        active_model=data["model"].get("activeVersion") or None,
         cameras=[CameraConfig(c["id"], c["name"], c["streamUrl"], c.get("credentialsRef"), c["targetFps"],
                               [zone(z) for z in c.get("zones", [])], c.get("blurFaces", True),
                               InferenceConfig.parse(c.get("inference"))) for c in data["cameras"]],

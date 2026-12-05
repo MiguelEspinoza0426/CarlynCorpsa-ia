@@ -25,7 +25,7 @@ CONFIG = {
         "zones": [{
             "id": "z-1", "name": "Soldadura", "type": "Work", "polygon": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]],
             "requiredEpp": ["guantes"],
-            "rules": [{"id": "r-1", "type": "EppMissing", "minDurationSec": 3, "cooldownSec": 60, "minConfidence": 0.45, "severity": "High"}],
+            "rules": [{"id": "r-1", "type": "EppMissing", "minDurationSec": 3, "cooldownSec": 60, "minConfidence": 0.45, "severity": "High", "cooldownScope": "Zone"}],
             "thresholds": [{"metric": "MaxOccupancy", "warningValue": 3, "criticalValue": 4}],
         }],
     }],
@@ -213,7 +213,7 @@ def test_faces_are_pixelated_in_the_top_of_person_boxes():
 
 class FakeWorker:
     def __init__(self, camera, node, settings, outbox):
-        self.camera, self.started, self.stopped, self.updated = camera, False, False, 0
+        self.camera, self.settings, self.started, self.stopped, self.updated = camera, settings, False, False, 0
         self.latest_jpeg = b"\xff\xd8annotated"
 
     def start(self):

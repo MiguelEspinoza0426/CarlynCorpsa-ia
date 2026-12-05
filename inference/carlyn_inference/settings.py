@@ -69,10 +69,17 @@ class Settings:
     dataset_max_mb: int = 5000
     # Lowest level sent to the API for the administrators' log page; OFF disables it.
     remote_log_level: str = "INFO"
+    # Models trained from the platform: MODELS_DIR/<version>/weights/best.pt (the active one comes in the configuration).
+    models_dir: str = str(REPO / "ml/models")
+    # Dataset the platform images are added to, so the model does not forget what it already knew; empty = only the platform's.
+    training_base_dataset: str = str(REPO / "ml/epp_unificado_persona_v3")
+    training_imgsz: int = 640
+    training_batch: int = 16
+    training_workers: int = 4
 
     @property
     def model_version(self) -> str:
-        """'epp_v3_completo' for ml/runs/epp_v3_completo/weights/best.pt, else the file name."""
+        """'epp_v3_completo' for ml/runs/epp_v3_completo/weights/best.pt (also ml/models/<version>/weights), else the file name."""
         path = Path(self.model_path)
         return path.parent.parent.name if path.parent.name == "weights" else path.stem
 
@@ -131,4 +138,9 @@ class Settings:
             dataset_min_change_pct=float(env("DATASET_MIN_CHANGE_PCT", defaults.dataset_min_change_pct)),
             dataset_max_mb=int(env("DATASET_MAX_MB", defaults.dataset_max_mb)),
             remote_log_level=env("REMOTE_LOG_LEVEL", defaults.remote_log_level).strip().upper(),
+            models_dir=env("MODELS_DIR", defaults.models_dir),
+            training_base_dataset=env("TRAINING_BASE_DATASET", defaults.training_base_dataset),
+            training_imgsz=int(env("TRAINING_IMGSZ", defaults.training_imgsz)),
+            training_batch=int(env("TRAINING_BATCH", defaults.training_batch)),
+            training_workers=int(env("TRAINING_WORKERS", defaults.training_workers)),
         )

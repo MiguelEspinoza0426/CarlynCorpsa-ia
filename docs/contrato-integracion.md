@@ -25,6 +25,10 @@
 | POST | `/api/ingest/metrics/inactivity` | `200` `{ accepted, rejected[] }` |
 | POST | `/api/ingest/heartbeat` | `204` |
 | POST | `/api/ingest/logs` | `202`; lote de logs del nodo (ver 2.5) |
+| GET | `/api/ingest/training/{jobId}/dataset.zip` | ZIP YOLO del entrenamiento (ver 2.6). `409` si el entrenamiento ya terminó |
+| POST | `/api/ingest/training/{jobId}/progress` | `200` `{ cancelled }` |
+| POST | `/api/ingest/training/{jobId}/result` | `204` |
+| POST | `/api/ingest/training/{jobId}/failed` | `204` |
 
 ### 2.1 `GET /api/ingest/config`
 ```json
@@ -32,7 +36,7 @@
   "version": "3f9a1c0d2b7e4a51",
   "nodeId": "gpu-01",
   "model": { "eppClasses": ["calzado","careta_soldar","guantes","lentes","mandil","protector_facial","traje"], "personClass": "persona",
-             "eppMinConfidence": { "guantes": 0.45, "careta_soldar": 0.35 } },
+             "eppMinConfidence": { "guantes": 0.45, "careta_soldar": 0.35 }, "activeVersion": "epp_p20261205_1530" },
   "cameras": [
     {
       "id": "01a1...", "name": "Soldadura - Nave 1",
@@ -49,8 +53,8 @@
           "polygon": [[0.1,0.25],[0.6,0.25],[0.6,0.95],[0.1,0.95]],
           "requiredEpp": ["calzado","careta_soldar","guantes","mandil"],
           "rules": [
-            { "id": "01a3...", "type": "EppMissing", "minDurationSec": 3, "cooldownSec": 60, "minConfidence": 0.45, "severity": "High" },
-            { "id": "01a4...", "type": "OccupancyExceeded", "minDurationSec": 10, "cooldownSec": 120, "minConfidence": 0.4, "severity": "Medium" }
+            { "id": "01a3...", "type": "EppMissing", "minDurationSec": 3, "cooldownSec": 300, "minConfidence": 0.45, "severity": "High", "cooldownScope": "Zone" },
+            { "id": "01a4...", "type": "OccupancyExceeded", "minDurationSec": 10, "cooldownSec": 120, "minConfidence": 0.4, "severity": "Medium", "cooldownScope": "Zone" }
           ],
           "thresholds": [
             { "metric": "MaxOccupancy", "warningValue": 3, "criticalValue": 4 },
@@ -64,7 +68,9 @@
 ```
 - Solo incluye cámaras, zonas y reglas **activas**.
 - `model.eppMinConfidence` (opcional): confianza mínima por clase de EPP (`EppClass.MinConfidence`). Las clases que no aparecen usan la confianza general del nodo (`CONF`). Se aplica desde el siguiente cuadro, sin reiniciar la cámara.
+- `model.activeVersion` (opcional): modelo entrenado desde la plataforma que el nodo debe usar (ver 2.6). El nodo carga `ml/models/<activeVersion>/weights/best.pt` y reinicia las cámaras; `null` o ausente = su modelo propio (`MODEL_PATH`). Si la carpeta no existe, sigue con `MODEL_PATH` y lo registra en el log.
 - `version` es un hash del contenido: cambia con cualquier cambio de configuración, incluidas las eliminaciones.
+- `cooldownSec` es el intervalo de reenvío de la alerta, que fija el administrador por regla (tipo de evento + zona); la plataforma lo edita en minutos (5 por defecto). `cooldownScope` dice qué cuenta: `Zone` (por defecto) envía como máximo una alerta de la regla por zona en cada intervalo, sin importar cuántas personas la disparen ni si el tracker les cambia el id; `Person` da a cada persona su propio intervalo (por defecto en `PossibleAccident`, para que un accidente no quede oculto tras la alerta de otra persona). Sin el campo, el nodo cuenta por persona.
 - Los parámetros numéricos de las reglas vienen en `thresholds`: `MaxOccupancy`, `MaxDwellSeconds`, `InactivitySeconds` y `ProximityDistance` (fracción del ancho de la imagen).
 - Las credenciales de las cámaras **no** viajan: el nodo las lee de `CAM_DVR1_USER` y `CAM_DVR1_PASS`.
 - `streamUrl` indica la fuente de video. El administrador la elige en el formulario de la cámara:
@@ -157,6 +163,24 @@ Los eventos de una regla con `requiresValidation` (por defecto, EPP faltante; si
 - Se guardan en segundo plano con origen `ia:<nodeId>` junto a los logs de la API. Los administradores los ven en **Seguridad → Logs del sistema** (`GET /api/system-logs`) y se borran a los 14 días (`SystemLogs:RetentionDays`).
 - El nodo no reenvía los logs de su cliente HTTP (evita bucles) y, si la API no responde, los conserva (máx. 5000) y reintenta.
 
+### 2.6 Reentrenamiento del modelo EPP
+
+Flujo: el administrador crea una clase EPP, se etiquetan imágenes en **Parámetros → Entrenamiento del modelo** y se pide un reentrenamiento (`POST /api/training/jobs { epochs }`). La API llama a `POST /training/{jobId}` del nodo y este:
+
+1. Avisa `progress` con `Preparing` y descarga `dataset.zip`: `train/` y `valid/` con `images/` y `labels/` (YOLO, clases por índice), `data.yaml` con las clases del entrenamiento (las EPP activas en orden de creación + `persona`) y `job.json` `{ jobId, epochs, classes, baseModelVersion }`. El split de validación usa días distintos a los de entrenamiento cuando hay al menos 3 días.
+2. Une esas imágenes con el dataset base (`TRAINING_BASE_DATASET`), remapeando las clases por nombre; las que no están en el entrenamiento se descartan.
+3. **Pausa el análisis** (todas las cámaras pasan a solo video) para liberar la GPU y ajusta el modelo activo (`.pt`) con Ultralytics. En cada época envía `progress` `{ "status": "Training", "epoch": n }`; si la respuesta trae `cancelled: true`, se detiene.
+4. Evalúa en `valid/` el modelo nuevo y el actual (este último solo en las clases que conoce) y envía `result`:
+   ```json
+   { "version": "epp_p20261205_1530",
+     "metrics": { "newMap50": 0.71, "currentMap50": 0.64, "trainImages": 5120, "validImages": 640,
+                  "classes": [ { "classCode": "casco", "instances": 48, "newMap50": 0.62, "currentMap50": null } ] } }
+   ```
+   Los pesos quedan en `ml/models/<version>/weights/best.pt`. `currentMap50` es `null` si el modelo actual no tiene esa clase; con `instances` = 0 el valor no es significativo.
+5. Ante cualquier error envía `failed` `{ "error": "…" }`. En todos los casos **reanuda el análisis** con el modelo que tenía.
+
+El modelo nuevo no se usa solo: el administrador compara las métricas y lo activa (`POST /api/training/models/{id}/activate`), lo que cambia `model.activeVersion` y recarga la configuración. `POST /api/training/models/node-default` vuelve a `MODEL_PATH`. No se puede activar otro modelo mientras se entrena.
+
 ## 3. Endpoints del servicio Python (consumidos por la API)
 
 | Método | Ruta | Uso |
@@ -170,6 +194,9 @@ Los eventos de una regla con `requiresValidation` (por defecto, EPP faltante; si
 | GET | `/dataset/days` | Días capturados para reentrenar (`DATASET_CAPTURE`): `{ "capturing": ["Camara 1"], "days": [{ "folder": "captura_nodo_camara1", "camera": "camara1", "cameraId", "cameraName", "day": "20261128", "frames", "bytes" }] }`, del más reciente al más antiguo. `cameraId` es `null` si esa carpeta no pertenece a una cámara que esté capturando |
 | GET | `/dataset/{folder}/{day}.zip` | ZIP de un día (`images/`, `labels/`, `data.yaml`). `folder` solo puede ser `captura_nodo_<a-z0-9>` y `day` `YYYYMMDD`; si no, o si no hay cuadros, `404` |
 | DELETE | `/dataset/{folder}/{day}` | Borra los cuadros y etiquetas de ese día: `{ "deleted": n }`. Si la captura estaba llena, se reanuda |
+| POST | `/training/{jobId}` | Inicia el reentrenamiento en segundo plano (ver 2.6): `202`. `409` si ya hay uno en curso |
+| POST | `/training/{jobId}/cancel` | Pide detener ese entrenamiento (termina la época en curso y reanuda el análisis) |
+| GET | `/training/status` | `{ "running", "jobId", "stage", "epoch", "modelVersion", "modelClasses": ["calzado", …, "persona"] }`: lo que entrena y el modelo que corre ahora |
 
 Todos exigen `X-Internal-Key`.
 
